@@ -109,7 +109,7 @@ output/
 
 | | |
 | --- | --- |
-| **Python** | **3.10+** (matches `pyproject.toml`) |
+| **Python** | **3.11+** (matches `pyproject.toml`) |
 | **macOS** | 12.3+ for MPS; use **native arm64** Python, not Rosetta |
 | **RAM** | 16 GB minimum for the smaller Gemma runs; 32 GB+ recommended |
 | **CUDA** | Optional; install the CUDA build of PyTorch that matches your driver |
@@ -118,7 +118,7 @@ output/
 
 ## Installation
 
-### 1. Create a Python 3.10+ virtual environment
+### 1. Create a Python 3.11+ virtual environment
 
 macOS's built-in Python is 3.9, which is too old. Install a newer one with Homebrew:
 

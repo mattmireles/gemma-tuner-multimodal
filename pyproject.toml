@@ -9,7 +9,8 @@ description = "Gemma fine-tuning tools with Apple Silicon (MPS) support"
 readme = "README.md"
 authors = [{ name = "Gemma macOS Tuner Maintainers" }]
 license = { text = "MIT" }
-requires-python = ">=3.10"
+# Patched Pillow, filelock, Transformers, and pytest releases require Python 3.11+.
+requires-python = ">=3.11"
 keywords = ["gemma", "multimodal", "fine-tuning", "pytorch", "apple silicon", "mps"]
 classifiers = [
   "Development Status :: 3 - Alpha",
@@ -18,7 +19,6 @@ classifiers = [
   "License :: OSI Approved :: MIT License",
   "Programming Language :: Python",
   "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Operating System :: MacOS",
   "Operating System :: OS Independent",
@@ -66,7 +66,7 @@ torch = ["torch"]
 eval = ["jiwer"]
 dev = [
   "ruff>=0.9.3",
-  "pytest>=7.4,<9.0",
+  "pytest>=9.0.3,<10.0",
 ]
 gcp = [
   "google-cloud-storage>=2.10.0",
@@ -74,7 +74,7 @@ gcp = [
   "db-dtypes>=1.4.0,<2.0.0",
 ]
 viz = [
-  "flask>=2.3.0,<3.0.0",
+  "flask>=3.1.3,<4.0.0",
   "flask-socketio>=5.3.0,<6.0.0",
   "python-socketio>=5.9.0,<6.0.0",
 ]
@@ -98,7 +98,7 @@ include = [
 
 [tool.ruff]
 line-length = 120
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I"]

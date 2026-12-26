@@ -1023,6 +1023,11 @@ def main(profile_config: "ProfileConfig", output_dir: str):
         _logging_steps = 1
         logger.info("Visualization: logging_steps=1 (dashboard updates every training step).")
 
+    warmup_steps = (
+        float(profile_config["warmup_ratio"])
+        if "warmup_ratio" in profile_config
+        else int(profile_config.get("warmup_steps", 0))
+    )
     train_kw = dict(
         output_dir=output_dir,
         per_device_train_batch_size=per_device_train_batch_size,
@@ -1031,8 +1036,7 @@ def main(profile_config: "ProfileConfig", output_dir: str):
         num_train_epochs=num_train_epochs,
         learning_rate=learning_rate,
         weight_decay=float(profile_config.get("weight_decay", 0.0)),
-        warmup_steps=int(profile_config.get("warmup_steps", 0)),
-        warmup_ratio=float(profile_config.get("warmup_ratio", 0.0)),
+        warmup_steps=warmup_steps,
         lr_scheduler_type=str(profile_config.get("lr_scheduler_type", "linear")),
         bf16=use_bf16,
         gradient_checkpointing=gradient_checkpointing,

@@ -158,7 +158,11 @@ def _adapter_state(model: nn.Module) -> dict[str, torch.Tensor]:
 @pytest.mark.integration
 def test_interrupted_resume_matches_uninterrupted_weights_and_row_order(
     tmp_path: Path,
+    request: pytest.FixtureRequest,
 ) -> None:
+    # Trainer's full_determinism sets a process-wide mode and does not reset it.
+    determinism = torch.get_deterministic_debug_mode()
+    request.addfinalizer(lambda: torch.set_deterministic_debug_mode(determinism))
     dataset = _TinyDataset()
     uninterrupted_model = _tiny_lora_model()
     uninterrupted = Trainer(
