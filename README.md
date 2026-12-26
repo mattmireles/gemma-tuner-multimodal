@@ -293,8 +293,10 @@ gemma-macos-tuner finetune <profile> --json-logging
 # Evaluate
 gemma-macos-tuner evaluate <profile-or-run>
 
-# Export merged HF/SafeTensors tree (LoRA merged when adapter_config.json is present)
-gemma-macos-tuner export <run-dir-or-profile>
+# Export merged HF/SafeTensors tree (LoRA merged when adapter_config.json is present).
+# Adapter exports require --base-model (must match the adapter's declared base);
+# remote ids are pinned to a resolved commit sha.
+gemma-macos-tuner export <run-dir-or-profile> [--base-model <base>] [--revision <sha>]
 
 # Exported models and completed runs include a .integrity.json manifest for
 # corruption/drift detection. Verification is intentionally strict about

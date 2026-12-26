@@ -6,13 +6,18 @@ Exports trained Gemma models to portable HF/SafeTensors directories.
 Handles two cases transparently:
 
 1. **LoRA adapter directory** (contains adapter_config.json):
-   - Reads base_model_name_or_path from adapter_config.json
+   - Requires the base model to be chosen explicitly by the caller (`base_model` /
+     `--base-model`); the adapter's `base_model_name_or_path` is only cross-checked,
+     never trusted to pick a download origin
    - Loads base model + merges LoRA weights via PeftModel + merge_and_unload()
    - Saves the merged full model to {source_dir}-export/
 
 2. **Full model directory or HuggingFace Hub id**:
    - Loads via the same family-aware loader as finetune (multimodal towers preserved for Gemma 3n/4)
    - Saves to {source_dir}-export/
+
+Remote Hub ids are pinned to a resolved commit sha (or the caller's `--revision`)
+and the base model id + revision are recorded in the export's `.integrity.json`.
 
 Called by:
 - core/ops.py:export() which is called by cli_typer.py:export()
@@ -44,7 +49,69 @@ logger = logging.getLogger(__name__)
 _ADAPTER_CONFIG_FILENAME = "adapter_config.json"
 
 
-def export_model_dir(model_path_or_profile: str, model_revision: str | None = None) -> str:
+def _same_model_reference(a: str, b: str) -> bool:
+    """True when two model references point at the same local directory or Hub repo id."""
+    a_path, b_path = Path(a), Path(b)
+    if a_path.exists() and b_path.exists():
+        return a_path.resolve() == b_path.resolve()
+    return a.strip().rstrip("/").lower() == b.strip().rstrip("/").lower()
+
+
+def _resolve_adapter_base_model(adapter_cfg: dict, base_model: str | None, source_path: Path) -> str:
+    """Pick the base model for a LoRA adapter from the user's choice, never the adapter's.
+
+    A downloaded adapter is untrusted data: its ``base_model_name_or_path`` would
+    otherwise decide which repository gets downloaded and merged. Fail closed unless
+    the caller names the base, and reject a mismatch with the adapter's declaration.
+    """
+    declared = adapter_cfg.get("base_model_name_or_path")
+    if not base_model:
+        hint = f" (adapter declares {declared!r})" if declared else ""
+        raise ValueError(
+            f"Refusing to export LoRA adapter {source_path}{hint}: choose the base model explicitly "
+            "with --base-model <local path or Hugging Face repo id>. The adapter's "
+            "base_model_name_or_path is not trusted to pick a download origin."
+        )
+    if declared and not _same_model_reference(str(declared), base_model):
+        raise ValueError(
+            f"Base model mismatch for {source_path}: adapter declares {declared!r} but "
+            f"--base-model is {base_model!r}. Refusing to merge LoRA weights into a different base."
+        )
+    return base_model
+
+
+def _pin_model_revision(model_id: str, revision: str | None) -> str | None:
+    """Resolve an unpinned Hub repo id to its current commit sha; local paths stay unpinned.
+
+    Export records the resolved revision in ``.integrity.json`` so a floating branch
+    cannot silently change which weights an artifact came from. If the commit cannot
+    be resolved, fail and ask for an explicit ``--revision`` instead of downloading
+    a moving branch.
+    """
+    if revision:
+        return revision
+    if Path(model_id).is_dir():
+        return None
+    try:
+        from huggingface_hub import HfApi
+
+        sha = HfApi().model_info(model_id).sha
+    except Exception as exc:
+        raise RuntimeError(
+            f"Could not resolve a commit revision for {model_id!r} ({exc}). "
+            "Pass --revision <commit sha> to export a pinned model."
+        ) from exc
+    if not sha:
+        raise RuntimeError(f"Hub returned no commit sha for {model_id!r}; pass --revision <commit sha>.")
+    logger.info("Pinning %s to resolved revision %s", model_id, sha)
+    return sha
+
+
+def export_model_dir(
+    model_path_or_profile: str,
+    model_revision: str | None = None,
+    base_model: str | None = None,
+) -> str:
     """Export a trained Gemma model (full or LoRA adapter) to a SafeTensors directory.
 
     Auto-detects whether the source is a LoRA adapter directory or a full model
@@ -57,14 +124,19 @@ def export_model_dir(model_path_or_profile: str, model_revision: str | None = No
 
     Args:
         model_path_or_profile: Local directory path or HuggingFace model id.
-        model_revision: Optional specific model revision (commit hash) to load for reproducibility.
+        model_revision: Optional specific revision (commit hash, tag, or branch) to
+            load for reproducibility. Remote ids without one are pinned to the
+            current commit sha.
+        base_model: Base model for a LoRA adapter export. Required for adapters and
+            must match the adapter's declared ``base_model_name_or_path``.
 
     Returns:
         str: Path to the exported model directory.
 
     Raises:
         FileNotFoundError: If model_path_or_profile is a local path that does not exist.
-        KeyError: If adapter_config.json is missing base_model_name_or_path.
+        ValueError: If a LoRA adapter is exported without an explicit base model, or
+            the base model disagrees with adapter_config.json.
     """
     device = get_device()
     # bfloat16 is preferred on MPS/CUDA for memory efficiency; CPU uses float32 for compat.
@@ -76,23 +148,21 @@ def export_model_dir(model_path_or_profile: str, model_revision: str | None = No
     if adapter_config_path.exists():
         # --- LoRA adapter path: merge weights into base model before saving ---
         logger.info("Detected LoRA adapter directory: %s", source_path)
-        logger.info("Reading base model path from %s", _ADAPTER_CONFIG_FILENAME)
 
         with open(adapter_config_path) as f:
             adapter_cfg = json.load(f)
 
-        base_model_id = adapter_cfg["base_model_name_or_path"]
-        logger.info("Loading base model: %s", base_model_id)
-        family = gate_gemma_model(base_model_id, entrypoint="export")
+        loaded_model_id = _resolve_adapter_base_model(adapter_cfg, base_model, source_path)
+        resolved_revision = _pin_model_revision(loaded_model_id, model_revision)
+        logger.info("Loading base model: %s (revision: %s)", loaded_model_id, resolved_revision)
+        family = gate_gemma_model(loaded_model_id, entrypoint="export")
 
-        if model_revision:
-            logger.info("Using pinned revision for export: %s", model_revision)
-        base_model = load_base_model_for_gemma(
-            base_model_id,
+        base_model_obj = load_base_model_for_gemma(
+            loaded_model_id,
             family=family,
             torch_dtype=torch_dtype,
             attn_implementation="eager",
-            revision=model_revision,
+            revision=resolved_revision,
         )
 
         # PeftModel loads the adapter weights on top of the base model, then
@@ -101,28 +171,28 @@ def export_model_dir(model_path_or_profile: str, model_revision: str | None = No
         from peft import PeftModel
 
         logger.info("Loading LoRA adapter weights from: %s", source_path)
-        peft_model = PeftModel.from_pretrained(base_model, str(source_path))
+        peft_model = PeftModel.from_pretrained(base_model_obj, str(source_path))
 
         logger.info("Merging LoRA weights into base model...")
         model = peft_model.merge_and_unload()
         # Processor comes from the base model so downstream users can load
         # tokenizer + feature extractor from the exported directory alone.
-        processor_source = base_model_id
+        processor_source = loaded_model_id
 
     else:
         # --- Full model path or HuggingFace Hub id ---
-        logger.info("Loading full model: %s", model_path_or_profile)
-        family = gate_gemma_model(str(model_path_or_profile), entrypoint="export")
-        if model_revision:
-            logger.info("Using pinned revision for export: %s", model_revision)
+        loaded_model_id = str(model_path_or_profile)
+        resolved_revision = _pin_model_revision(loaded_model_id, model_revision)
+        logger.info("Loading full model: %s (revision: %s)", loaded_model_id, resolved_revision)
+        family = gate_gemma_model(loaded_model_id, entrypoint="export")
         model = load_base_model_for_gemma(
-            str(model_path_or_profile),
+            loaded_model_id,
             family=family,
             torch_dtype=torch_dtype,
             attn_implementation="eager",
-            revision=model_revision,
+            revision=resolved_revision,
         )
-        processor_source = model_path_or_profile
+        processor_source = loaded_model_id
 
     out_dir = str(source_path) + "-export"
     logger.info("Saving exported model to: %s", out_dir)
@@ -132,7 +202,7 @@ def export_model_dir(model_path_or_profile: str, model_revision: str | None = No
     # the exported directory is fully self-contained: any caller can do
     # AutoProcessor.from_pretrained(out_dir) without needing the original source.
     try:
-        processor = AutoProcessor.from_pretrained(processor_source, revision=model_revision)
+        processor = AutoProcessor.from_pretrained(processor_source, revision=resolved_revision)
         for meta_base in (source_path, source_path.parent):
             meta_path = meta_base / "metadata.json"
             if not meta_path.is_file():
@@ -170,6 +240,8 @@ def export_model_dir(model_path_or_profile: str, model_revision: str | None = No
             out_dir,
             metadata={
                 "source": str(model_path_or_profile),
+                "base_model": loaded_model_id,
+                "base_revision": resolved_revision,
                 "dtype": str(torch_dtype),
                 "device": str(device),
                 "is_lora_adapter": adapter_config_path.exists(),
@@ -187,10 +259,16 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Export a model to HF/SafeTensors directory")
     parser.add_argument("model", help="Path or model id to export")
     parser.add_argument(
+        "--base-model",
+        dest="base_model",
+        default=None,
+        help="Base model for a LoRA adapter export (required for adapters; must match adapter_config.json)",
+    )
+    parser.add_argument(
         "--revision",
         dest="model_revision",
         default=None,
         help="Specific model revision (commit hash) to load for reproducible export",
     )
     args = parser.parse_args()
-    export_model_dir(args.model, model_revision=args.model_revision)
+    export_model_dir(args.model, model_revision=args.model_revision, base_model=args.base_model)

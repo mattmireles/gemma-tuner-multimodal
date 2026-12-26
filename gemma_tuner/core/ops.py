@@ -264,15 +264,15 @@ def evaluate(profile_config: ProfileConfig, output_dir: str):
     return run_evaluation(profile_config, output_dir)
 
 
-def export(model_path_or_profile: str, model_revision: str | None = None) -> None:
+def export(model_path_or_profile: str, model_revision: str | None = None, base_model: str | None = None) -> None:
     """
     Exports a trained Gemma model to a self-contained SafeTensors directory.
 
     Delegates entirely to scripts/export.py:export_model_dir(), which auto-detects
     whether the source is a LoRA adapter directory or a full model:
 
-    - LoRA adapter (contains adapter_config.json): loads the base model, merges
-      adapter weights via PeftModel.merge_and_unload(), and saves the merged model.
+    - LoRA adapter (contains adapter_config.json): loads the user-chosen base model,
+      merges adapter weights via PeftModel.merge_and_unload(), and saves the merged model.
     - Full model or HuggingFace Hub id: loads and saves directly.
 
     In both cases the processor (tokenizer + feature extractor) is saved alongside
@@ -289,6 +289,8 @@ def export(model_path_or_profile: str, model_revision: str | None = None) -> Non
             or a HuggingFace Hub model id.
         model_revision (str | None): Optional Hugging Face revision to pin for
             reproducible export when loading a remote model.
+        base_model (str | None): Required for LoRA adapter exports; must match the
+            adapter's declared base_model_name_or_path.
 
     Side effects:
         - Creates {model_path_or_profile}-export/ containing model weights,
@@ -296,7 +298,7 @@ def export(model_path_or_profile: str, model_revision: str | None = None) -> Non
     """
     from gemma_tuner.scripts.export import export_model_dir
 
-    export_model_dir(model_path_or_profile, model_revision=model_revision)
+    export_model_dir(model_path_or_profile, model_revision=model_revision, base_model=base_model)
 
 
 def blacklist(profile_config: ProfileConfig, run_dir: str) -> None:

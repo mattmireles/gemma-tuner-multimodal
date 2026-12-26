@@ -451,6 +451,11 @@ def evaluate(
 def export(
     model_path_or_profile: str = typer.Argument(..., help="Model path or HF id to export"),
     revision: Optional[str] = typer.Option(None, "--revision", help="Optional Hugging Face revision to pin"),
+    base_model: Optional[str] = typer.Option(
+        None,
+        "--base-model",
+        help="Base model for a LoRA adapter export (required for adapters; must match adapter_config.json)",
+    ),
 ):
     """Export a model to a portable HF/SafeTensors directory.
 
@@ -463,8 +468,9 @@ def export(
     Args:
         model_path_or_profile: Local model directory or Hugging Face model id
         revision: Optional Hugging Face revision (commit hash, tag, or branch)
+        base_model: User-chosen base model for LoRA adapter export
     """
-    ops.export(model_path_or_profile, model_revision=revision)
+    ops.export(model_path_or_profile, model_revision=revision, base_model=base_model)
 
 
 @app.command(name="pack-runtime")
